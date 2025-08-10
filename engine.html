@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Grafik Motoru</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: linear-gradient(135deg, #1e3c72, #2a5298);
+            font-family: Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        
+        canvas {
+            border: 2px solid #fff;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        
+        .controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 14px;
+        }
+        
+        .info {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: white;
+            font-size: 12px;
+            text-align: right;
+        }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <h3>Kontroller:</h3>
+        <p>• Mouse ile döndür</p>
+        <p>• Scroll ile yakınlaştır/uzaklaştır</p>
+    </div>
+    
+    <canvas id="canvas" width="800" height="600"></canvas>
+    
+    <div class="info">
+        <p>Sıfırdan JavaScript 3D Motor</p>
+        <p>Projection • Rotation • Lighting</p>
+    </div>
+
+    <script>
+        class Vector3 {
+            constructor(x = 0, y = 0, z = 0) {
+                this.x = x;
+                this.y = y;
+                this.z = z;
+            }
+            
+            add(v) {
+                return new Vector3(this.x + v.x, this.y + v.y, this.z + v.z);
+            }
+            
+            subtract(v) {
+                return new Vector3(this.x - v.x, this.y - v.y, this.z - v.z);
+            }
+            
+            multiply(scalar) {
+                return new Vector3(this.x * scalar, this.y * scalar, this.z * scalar);
+            }
+            
+            dot(v) {
+                return this.x * v.x + this.y * v.y + this.z * v.z;
+            }
+            
+            cross(v) {
+                return new Vector3(
+                    this.y * v.z - this.z * v.y,
+                    this.z * v.x - this.x * v.z,
+                    this.x * v.y - this.y * v.x
+                );
+            }
+            
+            normalize() {
+                const length = Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
+                if (length > 0) {
+                    return new Vector3(this.x / length, this.y / length, this.z / length);
+                }
+                return new Vector3(0, 0, 0);
+            }
+            
+            length() {
+                return Math.sqrt(this.x * this.x + this.y * this.y + this.z * this.z);
+            }
+        }
+        
+        class Matrix4 {
+            constructor() {
+                this.elements = [
+                    1, 0, 0, 0,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0, 1
+                ];
+            }
+            
+            multiplyVector(v) {
+                const x = v.x * this.elements[0] + v.y * this.elements[4] + v.z * this.elements[8] + this.elements[12];
+                const y = v.x * this.elements[1] + v.y * this.elements[5] + v.z * this.elements[9] + this.elements[13];
+                const z = v.x * this.elements[2] + v.y * this.elements[6] + v.z * this.elements[10] + this.elements[14];
+                const w = v.x * this.elements[3] + v.y * this.elements[7] + v.z * this.elements[11] + this.elements[15];
+                
+                return new Vector3(x / w, y / w, z / w);
+            }
+            
+            multiply(m) {
+                const result = new Matrix4();
+                for (let i = 0; i < 4; i++) {
+                    for (let j = 0; j < 4; j++) {
+                        let sum = 0;
+                        for (let k = 0; k < 4; k++) {
+                            sum += this.elements[i * 4 + k] * m.elements[k * 4 + j];
+                        }
+                        result.elements[i * 4 + j] = sum;
+                    }
+                }
+                return result;
+            }
+            
+            static rotationX(angle) {
+                const matrix = new Matrix4();
+                const cos = Math.cos(angle);
+                const sin = Math.sin(angle);
+                matrix.elements[5] = cos;
+                matrix.elements[6] = -sin;
+                matrix.elements[9] = sin;
+                matrix.elements[10] = cos;
+                return matrix;
+            }
+            
+            static rotationY(angle) {
+                const matrix = new Matrix4();
+                const cos = Math.cos(angle);
+                const sin = Math.sin(angle);
+                matrix.elements[0] = cos;
+                matrix.elements[2] = sin;
+                matrix.elements[8] = -sin;
+                matrix.elements[10] = cos;
+                return matrix;
+            }
+            
+            static rotationZ(angle) {
+                const matrix = new Matrix4();
+                const cos = Math.cos(angle);
+                const sin = Math.sin(angle);
+                matrix.elements[0] = cos;
+                matrix.elements[1] = -sin;
+                matrix.elements[4] = sin;
+                matrix.elements[5] = cos;
+                return matrix;
+            }
+            
+            static perspective(fov, aspect, near, far) {
+                const matrix = new Matrix4();
+                const f = 1 / Math.tan(fov / 2);
+                matrix.elements[0] = f / aspect;
+                matrix.elements[5] = f;
+                matrix.elements[10] = (far + near) / (near - far);
+                matrix.elements[11] = -1;
+                matrix.elements[14] = (2 * far * near) / (near - far);
+                matrix.elements[15] = 0;
+                return matrix;
+            }
+            
+            static lookAt(eye, target, up) {
+                const zAxis = eye.subtract(target).normalize();
+                const xAxis = up.cross(zAxis).normalize();
+                const yAxis = zAxis.cross(xAxis).normalize();
+                
+                const matrix = new Matrix4();
+                matrix.elements[0] = xAxis.x;
+                matrix.elements[4] = xAxis.y;
+                matrix.elements[8] = xAxis.z;
+                matrix.elements[12] = -xAxis.dot(eye);
+                
+                matrix.elements[1] = yAxis.x;
+                matrix.elements[5] = yAxis.y;
+                matrix.elements[9] = yAxis.z;
+                matrix.elements[13] = -yAxis.dot(eye);
+                
+                matrix.elements[2] = zAxis.x;
+                matrix.elements[6] = zAxis.y;
+                matrix.elements[10] = zAxis.z;
+                matrix.elements[14] = -zAxis.dot(eye);
+                
+                matrix.elements[3] = 0;
+                matrix.elements[7] = 0;
+                matrix.elements[11] = 0;
+                matrix.elements[15] = 1;
+                
+                return matrix;
+            }
+        }
+        
+        class Face {
+            constructor(vertices, color) {
+                this.vertices = vertices;
+                this.color = color;
+            }
+            
+            getNormal() {
+                const v1 = this.vertices[1].subtract(this.vertices[0]);
+                const v2 = this.vertices[2].subtract(this.vertices[0]);
+                return v1.cross(v2).normalize();
+            }
+            
+            getCenter() {
+                let center = new Vector3(0, 0, 0);
+                for (let vertex of this.vertices) {
+                    center = center.add(vertex);
+                }
+                return center.multiply(1 / this.vertices.length);
+            }
+        }
+        
+        class Letter3D {
+            constructor(letterData, color, offsetX = 0) {
+                this.faces = [];
+                this.offsetX = offsetX;
+                const depth = 0.3;
+                
+                letterData.forEach(segment => {
+                    const frontFace = segment.map(point => 
+                        new Vector3(point.x + offsetX, point.y, depth)
+                    );
+                    const backFace = segment.map(point => 
+                        new Vector3(point.x + offsetX, point.y, -depth)
+                    ).reverse();
+                    
+                    this.faces.push(new Face(frontFace, color));
+                    this.faces.push(new Face(backFace, this.darkenColor(color, 0.7)));
+                    
+                    for (let i = 0; i < frontFace.length; i++) {
+                        const nextI = (i + 1) % frontFace.length;
+                        const sideFace = [
+                            frontFace[i],
+                            frontFace[nextI],
+                            backFace[nextI],
+                            backFace[i]
+                        ];
+                        this.faces.push(new Face(sideFace, this.darkenColor(color, 0.85)));
+                    }
+                });
+            }
+            
+            darkenColor(hexColor, factor) {
+                const hex = hexColor.replace('#', '');
+                const r = Math.floor(parseInt(hex.substr(0, 2), 16) * factor);
+                const g = Math.floor(parseInt(hex.substr(2, 2), 16) * factor);
+                const b = Math.floor(parseInt(hex.substr(4, 2), 16) * factor);
+                
+                return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+            }
+        }
+        
+        class LetterK extends Letter3D {
+            constructor(color, offsetX) {
+                const letterData = [
+                    [
+                        {x: -0.4, y: 1.0},
+                        {x: -0.1, y: 1.0},
+                        {x: -0.1, y: -1.0},
+                        {x: -0.4, y: -1.0}
+                    ],
+                    [
+                        {x: -0.1, y: 0.2},
+                        {x: 0.4, y: 1.0},
+                        {x: 0.2, y: 1.0},
+                        {x: -0.2, y: 0.0}
+                    ],
+                    [
+                        {x: -0.2, y: 0.0},
+                        {x: 0.2, y: -1.0},
+                        {x: 0.4, y: -1.0},
+                        {x: -0.1, y: -0.2}
+                    ]
+                ];
+                super(letterData, color, offsetX);
+            }
+        }
+        
+        class LetterE extends Letter3D {
+            constructor(color, offsetX) {
+                const letterData = [
+                    [
+                        {x: -0.4, y: 1.0},
+                        {x: -0.1, y: 1.0},
+                        {x: -0.1, y: -1.0},
+                        {x: -0.4, y: -1.0}
+                    ],
+                    [
+                        {x: -0.4, y: 1.0},
+                        {x: 0.4, y: 1.0},
+                        {x: 0.4, y: 0.7},
+                        {x: -0.1, y: 0.7}
+                    ],
+                    [
+                        {x: -0.1, y: 0.15},
+                        {x: 0.2, y: 0.15},
+                        {x: 0.2, y: -0.15},
+                        {x: -0.1, y: -0.15}
+                    ],
+                    [
+                        {x: -0.1, y: -0.7},
+                        {x: 0.4, y: -0.7},
+                        {x: 0.4, y: -1.0},
+                        {x: -0.4, y: -1.0}
+                    ]
+                ];
+                super(letterData, color, offsetX);
+            }
+        }
+        
+        class LetterN extends Letter3D {
+            constructor(color, offsetX) {
+                const letterData = [
+                    [
+                        {x: -0.4, y: 1.0},
+                        {x: -0.1, y: 1.0},
+                        {x: -0.1, y: -1.0},
+                        {x: -0.4, y: -1.0}
+                    ],
+                    [
+                        {x: -0.1, y: 1.0},
+                        {x: 0.1, y: 1.0},
+                        {x: 0.4, y: -1.0},
+                        {x: 0.1, y: -1.0}
+                    ],
+                    [
+                        {x: 0.1, y: 1.0},
+                        {x: 0.4, y: 1.0},
+                        {x: 0.4, y: -1.0},
+                        {x: 0.1, y: -1.0}
+                    ]
+                ];
+                super(letterData, color, offsetX);
+            }
+        }
+        
+        class LetterU extends Letter3D {
+            constructor(color, offsetX) {
+                const letterData = [
+                    [
+                        {x: -0.4, y: 1.0},
+                        {x: -0.1, y: 1.0},
+                        {x: -0.1, y: -0.7},
+                        {x: -0.4, y: -0.7}
+                    ],
+                    [
+                        {x: -0.4, y: -0.7},
+                        {x: 0.4, y: -0.7},
+                        {x: 0.4, y: -1.0},
+                        {x: -0.4, y: -1.0}
+                    ],
+                    [
+                        {x: 0.1, y: 1.0},
+                        {x: 0.4, y: 1.0},
+                        {x: 0.4, y: -0.7},
+                        {x: 0.1, y: -0.7}
+                    ]
+                ];
+                super(letterData, color, offsetX);
+            }
+        }
+        
+        class Renderer {
+            constructor(canvas) {
+                this.canvas = canvas;
+                this.ctx = canvas.getContext('2d');
+                this.width = canvas.width;
+                this.height = canvas.height;
+                
+                this.camera = {
+                    distance: 5,
+                    angleX: 0.3,
+                    angleY: 0,
+                    fov: Math.PI / 4,
+                    near: 0.1,
+                    far: 100
+                };
+                this.light = new Vector3(1, 1, 1).normalize();
+                
+                this.projectionMatrix = Matrix4.perspective(
+                    this.camera.fov,
+                    this.width / this.height,
+                    this.camera.near,
+                    this.camera.far
+                );
+            }
+            
+            clear() {
+                this.ctx.clearRect(0, 0, this.width, this.height);
+                
+                const gradient = this.ctx.createRadialGradient(
+                    this.width/2, this.height/2, 0,
+                    this.width/2, this.height/2, this.width/2
+                );
+                gradient.addColorStop(0, '#2a2a3a');
+                gradient.addColorStop(1, '#1a1a2a');
+                
+                this.ctx.fillStyle = gradient;
+                this.ctx.fillRect(0, 0, this.width, this.height);
+            }
+            
+            projectPoint(point) {
+                const projected = this.projectionMatrix.multiplyVector(point);
+                
+                return {
+                    x: (projected.x + 1) * this.width / 2,
+                    y: (-projected.y + 1) * this.height / 2,
+                    z: projected.z
+                };
+            }
+            
+            renderFace(face, transformMatrix) {
+                const transformedVertices = face.vertices.map(v => 
+                    transformMatrix.multiplyVector(v)
+                );
+                
+                const cameraPos = new Vector3(
+                    this.camera.distance * Math.sin(this.camera.angleY) * Math.cos(this.camera.angleX),
+                    this.camera.distance * Math.sin(this.camera.angleX),
+                    this.camera.distance * Math.cos(this.camera.angleY) * Math.cos(this.camera.angleX)
+                );
+                
+                const target = new Vector3(0, 0, 0);
+                const up = new Vector3(0, 1, 0);
+                const viewMatrix = Matrix4.lookAt(cameraPos, target, up);
+                
+                const viewVertices = transformedVertices.map(v => 
+                    viewMatrix.multiplyVector(v)
+                );
+                
+                const normal = new Face(transformedVertices).getNormal();
+                
+                // Backface culling
+                const cameraDir = cameraPos.subtract(transformedVertices[0]).normalize();
+                if (normal.dot(cameraDir) < 0) return;
+                
+                const lightIntensity = Math.max(0.1, normal.dot(this.light));
+                const ambient = 0.4;
+                const totalLight = Math.min(1, ambient + lightIntensity * 0.6);
+                
+                const color = this.adjustColor(face.color, totalLight);
+                
+                const projectedVertices = viewVertices.map(v => this.projectPoint(v));
+                
+                this.ctx.beginPath();
+                this.ctx.moveTo(projectedVertices[0].x, projectedVertices[0].y);
+                
+                for (let i = 1; i < projectedVertices.length; i++) {
+                    this.ctx.lineTo(projectedVertices[i].x, projectedVertices[i].y);
+                }
+                
+                this.ctx.closePath();
+                this.ctx.fillStyle = color;
+                this.ctx.fill();
+                
+                this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                this.ctx.lineWidth = 1.5;
+                this.ctx.stroke();
+                
+                return {
+                    face: face,
+                    depth: viewVertices.reduce((sum, v) => sum + v.z, 0) / viewVertices.length
+                };
+            }
+            
+            adjustColor(hexColor, intensity) {
+                const hex = hexColor.replace('#', '');
+                const r = parseInt(hex.substr(0, 2), 16);
+                const g = parseInt(hex.substr(2, 2), 16);
+                const b = parseInt(hex.substr(4, 2), 16);
+                
+                const newR = Math.floor(r * intensity);
+                const newG = Math.floor(g * intensity);
+                const newB = Math.floor(b * intensity);
+                
+                return `rgb(${newR}, ${newG}, ${newB})`;
+            }
+        }
+        
+        class Engine {
+            constructor(canvasId) {
+                this.canvas = document.getElementById(canvasId);
+                this.renderer = new Renderer(this.canvas);
+                
+                // K E N U
+                this.letters = [
+                    new LetterK('#FF4444', -3.0),
+                    new LetterE('#44FF44', -1.0),
+                    new LetterN('#4444FF',  1.0),
+                    new LetterU('#FFAA44',  3.0)
+                ];
+                
+                this.allFaces = [];
+                this.letters.forEach(letter => {
+                    this.allFaces.push(...letter.faces);
+                });
+                
+                this.rotation = { x: 0, y: 0, z: 0 };
+                this.autoRotate = true;
+                
+                this.mouse = { x: 0, y: 0, down: false };
+                this.lastMouse = { x: 0, y: 0 };
+                
+                this.setupControls();
+                this.animate();
+            }
+            
+            setupControls() {
+                this.canvas.addEventListener('mousedown', (e) => {
+                    this.mouse.down = true;
+                    this.autoRotate = false;
+                    this.lastMouse.x = e.clientX;
+                    this.lastMouse.y = e.clientY;
+                });
+                
+                document.addEventListener('mouseup', () => {
+                    this.mouse.down = false;
+                });
+                
+                document.addEventListener('mousemove', (e) => {
+                    if (this.mouse.down) {
+                        const deltaX = e.clientX - this.lastMouse.x;
+                        const deltaY = e.clientY - this.lastMouse.y;
+                        
+                        this.renderer.camera.angleY += deltaX * 0.01;
+                        this.renderer.camera.angleX -= deltaY * 0.01;
+                        
+                        this.renderer.camera.angleX = Math.max(-Math.PI/2 + 0.1, 
+                                                              Math.min(Math.PI/2 - 0.1, this.renderer.camera.angleX));
+                        
+                        this.lastMouse.x = e.clientX;
+                        this.lastMouse.y = e.clientY;
+                    }
+                });
+                
+                this.canvas.addEventListener('wheel', (e) => {
+                    e.preventDefault();
+                    this.renderer.camera.distance += e.deltaY * 0.01;
+                this.renderer.camera.distance = Math.max(6, Math.min(15, this.renderer.camera.distance));
+                });
+                
+                this.canvas.addEventListener('dblclick', () => {
+                    this.autoRotate = !this.autoRotate;
+                });
+            }
+            
+            update() {
+                if (this.autoRotate) {
+                    this.renderer.camera.angleY += 0.02;
+                    this.renderer.camera.angleX = 0.3 + Math.sin(Date.now() * 0.001) * 0.2;
+                    
+                    this.rotation.x += 0.005;
+                    this.rotation.y += 0.003;
+                    this.rotation.z += 0.007;
+                }
+            }
+            
+            render() {
+                this.renderer.clear();
+                
+                const rotX = Matrix4.rotationX(this.rotation.x);
+                const rotY = Matrix4.rotationY(this.rotation.y);
+                const rotZ = Matrix4.rotationZ(this.rotation.z);
+                
+                const transform = rotZ.multiply(rotY).multiply(rotX);
+
+                const renderedFaces = [];
+                
+                for (let face of this.allFaces) {
+                    const result = this.renderer.renderFace(face, transform);
+                    if (result) {
+                        renderedFaces.push(result);
+                    }
+                }
+                
+                // Z-buffer sorting (painter's algorithm)
+                renderedFaces.sort((a, b) => b.depth - a.depth);
+                
+                this.showInfo();
+            }
+            
+            showInfo() {
+                if (!this.lastTime) this.lastTime = performance.now();
+                const now = performance.now();
+                const fps = Math.round(1000 / (now - this.lastTime));
+                this.lastTime = now;
+                
+                this.renderer.ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                this.renderer.ctx.font = '14px Arial';
+                
+                // FPS
+                this.renderer.ctx.fillText(`FPS: ${fps}`, 10, this.renderer.height - 50);
+                
+                // Camera
+                const distance = this.renderer.camera.distance.toFixed(1);
+                const angleX = (this.renderer.camera.angleX * 180 / Math.PI).toFixed(0);
+                const angleY = (this.renderer.camera.angleY * 180 / Math.PI).toFixed(0);
+                
+                this.renderer.ctx.fillText(`Kamera Uzaklık: ${distance}`, 10, this.renderer.height - 30);
+                this.renderer.ctx.fillText(`Açılar: X=${angleX}° Y=${angleY}°`, 10, this.renderer.height - 10);
+            }
+            
+            animate() {
+                this.update();
+                this.render();
+                requestAnimationFrame(() => this.animate());
+            }
+        }
+        
+        // Motoru başlat
+        const engine = new Engine('canvas');
+    </script>
+</body>
+</html>
